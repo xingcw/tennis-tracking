@@ -1,0 +1,5 @@
+#1 t=0.120s 击球(按击球声回推) far方 108 km/h ±3  过网高 +0.16 m
+    落点 (+1.20, -8.30) m  IN (距线 +292 cm, near singles court, 置信度 high)
+#2 t=1.317s 击球 near方 120 km/h ±8  过网高 +0.14 m
+    落点 (-2.66, +11.41) m  IN (距线 +48 cm, far singles court, 置信度 extrapolated 18 ms past the last seen frame)
+#3 t=2.391s 击球 far方 88 km/h ±26  过网高 +0.92 m

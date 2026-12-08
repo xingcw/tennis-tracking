@@ -1,0 +1,6 @@
+#1 t=0.120s 发球 far方 165 km/h ±5  过网高 +0.29 m
+    落点 (+2.10, -5.70) m  IN (距线 +70 cm, near deuce service box, 置信度 high)
+#2 t=0.916s 击球 near方 108 km/h ±2  过网高 +0.22 m
+    落点 (-1.36, +8.20) m  IN (距线 +275 cm, far singles court, 置信度 low (far half, seen through the net))
+#3 t=2.107s 击球 far方 103 km/h ±14  过网高 +0.77 m
+    落点 (+3.02, -11.94) m  OUT (距线 -5 cm, near singles court, 置信度 extrapolated 48 ms past the last seen frame)
