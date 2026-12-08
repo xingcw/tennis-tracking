@@ -121,7 +121,7 @@ def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = N
         for r in rows:
             w.writerow([int(r[0]), f"{r[1]:.6f}", f"{r[2]:.2f}", f"{r[3]:.2f}", int(r[4]), f"{r[5]:.3f}", int(r[6])])
     (out_dir / "report.json").write_text(json.dumps(result, indent=1, default=float))
-    (out_dir / "summary.txt").write_text(summary_text(result))
+    (out_dir / "summary.txt").write_text(summary_text(result) + "\n")
     from .viz import minimap, overlay_video
     minimap(result, out_dir / "minimap.png")
     if overlay:
