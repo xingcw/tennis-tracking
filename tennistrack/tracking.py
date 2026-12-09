@@ -226,14 +226,15 @@ def select_ball_track(tracks: list[Track], min_detections=6, min_path_px=25.0):
 
 
 def moving_ball_runs(tracks: list[Track], min_detections=6, min_speed_px_s=150.0,
-                     link_s=0.15, link_px=80.0):
+                     link_s=0.3, link_px=40.0):
     """Multi-ball alternative to select_ball_track (several balls in play / rolling around).
 
     Keeps every confirmed track whose median image speed is at least min_speed_px_s
-    (rolling / resting balls and slow distractors are dropped), then links a track to the
-    one that starts within link_s and link_px of where it ended (a track broken at a
-    bounce or a short occlusion). Returns runs like select_ball_track, but they may
-    overlap in time (different balls).
+    (rolling / resting balls and slow distractors are dropped), then links a track to one
+    that starts where it would have got to: within link_s, and within link_px (+ half the
+    distance travelled) of a constant-velocity prediction from its last samples. That
+    bridges tracks broken by the net post / net band, a bounce or a short occlusion.
+    Returns runs like select_ball_track, but they may overlap in time (different balls).
     """
     good = []
     for tr in tracks:
@@ -246,15 +247,26 @@ def moving_ball_runs(tracks: list[Track], min_detections=6, min_speed_px_s=150.0
             continue
         good.append([h for h in tr.hist])
     good.sort(key=lambda h: h[0][1])
+
+    def end_velocity(r):
+        d = [h for h in r if h[4]][-4:]
+        if len(d) < 2:
+            return np.zeros(2)
+        return np.array([d[-1][2] - d[0][2], d[-1][3] - d[0][3]]) / max(d[-1][1] - d[0][1], 1e-6)
+
     runs: list[list] = []
     for h in good:
         best = None
         for r in runs:
             last = r[-1]
             gap = h[0][1] - last[1]
-            if 0 < gap <= link_s and np.hypot(h[0][2] - last[2], h[0][3] - last[3]) <= link_px:
-                if best is None or gap < best[0]:
-                    best = (gap, r)
+            if not 0 < gap <= link_s:
+                continue
+            vel = end_velocity(r)
+            pred = np.array([last[2], last[3]]) + vel * gap
+            d = np.hypot(h[0][2] - pred[0], h[0][3] - pred[1])
+            if d <= link_px + 0.5 * np.linalg.norm(vel) * gap and (best is None or d < best[0]):
+                best = (d, r)
         if best is not None:
             best[1].extend(h)
         else:

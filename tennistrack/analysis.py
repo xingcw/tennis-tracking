@@ -9,6 +9,7 @@ from .audio import SPEED_OF_SOUND
 from .camera import Camera
 from .court import BALL_RADIUS, NET_CENTER_HEIGHT, NET_POST_HEIGHT, NET_POST_X, line_call
 from .fitting import FitConfig, FitResult, PositionPrior, fit_pair, fit_segment
+from .physics import K_DEFAULT
 from .segmentation import extend_arcs, fill_gaps, segment_by_arcs
 
 
@@ -28,6 +29,9 @@ class AnalysisConfig:
     max_hit_join_gap_s: float = 0.06
     toss_max_speed: float = 10.0
     max_bounce_extrap_s: float = 0.15
+    baseline_extrap_y: float = 11.885   # no hit sound: extrapolate an unseen hit back to here
+    max_hit_extrap_s: float = 0.8      # hit sound search window before the first sighting
+    max_baseline_extrap_s: float = 1.3  # geometric fallback (ball unseen over half the court)
     # sample counts below are for 240 fps; use AnalysisConfig.for_fps for other rates
     seed_points: int = 14          # first fit of a new arc
     block_points: int = 6          # arc growth step
@@ -186,6 +190,8 @@ def analyze(cam: Camera, t: np.ndarray, uv: np.ndarray, run_id: np.ndarray | Non
                 if b - a >= cfg.min_points:
                     resplit.append((et[a:b], eu[a:b], None))
         ext = _audio_splits(cam, resplit, aud, fit_fn, cfg, log) if len(aud) else resplit
+        if not ext:     # nothing survived re-splitting (e.g. only short fragments)
+            return {"segments": [], "events": [], "shots": [], "unreliable_segments": []}
         t = np.concatenate([e[0] for e in ext])
         uv = np.concatenate([e[1] for e in ext])
         edges = np.cumsum([0] + [len(e[0]) for e in ext])
@@ -414,21 +420,39 @@ def analyze(cam: Camera, t: np.ndarray, uv: np.ndarray, run_id: np.ndarray | Non
         # the hit itself was not seen (ball hidden by the player / in the racket):
         # a hit sound shortly before lets us extrapolate the arc back to the contact
         t_prev = float(t[segs[j - 1].i1 - 1]) if j > 0 else -np.inf
-        for ta in sorted(aud[(aud < t_first + 0.1) & (aud > max(t_first - 0.8, t_prev))], reverse=True):
+        for ta in sorted(aud[(aud < t_first + 0.1) & (aud > max(t_first - cfg.max_hit_extrap_s, t_prev))], reverse=True):
             th = ta
             for _ in range(4):
                 ph, _ = S.fit.state([th])
                 th = ta - np.linalg.norm(ph[0] - cam.center) / SPEED_OF_SOUND
             ph, vh = S.fit.state([th])
             ph, vh = ph[0], vh[0]
-            if t_prev < th < t_first and 0.0 < ph[2] < 3.5 and abs(ph[0]) < 8 and abs(ph[1]) > 8:
+            if (t_prev < th < t_first and 0.0 < ph[2] < 3.5 and abs(ph[0]) < 8 and 8 < abs(ph[1]) < 16
+                    and ph[1] * vh[1] < 0):          # the hitter is on the side the ball comes from
                 ev = {"type": "hit", "t": float(th), "xyz": ph.tolist(), "seg_before": None, "seg_after": j,
-                      "audio_t": float(th), "inferred_from_audio": True,
+                      "audio_t": float(th), "inferred_from_audio": True, "inferred_from": "audio",
                       "extrapolated_s": float(t_first - th),
                       "speed_after_kmh": float(np.linalg.norm(vh) * 3.6)}
                 events.append(ev)
                 S.start = ev
                 break
+        else:
+            # no usable hit sound: extrapolate back to the baseline of the half the ball
+            # comes from (players hit within ~1-2 m of it; see build_shots for the error)
+            v0 = V[0]
+            y_hit = -np.sign(v0[1]) * cfg.baseline_extrap_y
+            if abs(v0[1]) > 3.0 and np.sign(y_hit) * P[0][1] < cfg.baseline_extrap_y:
+                ts = np.linspace(t_first, max(t_first - cfg.max_baseline_extrap_s, t_prev), 300)
+                Pb, Vb = S.fit.state(ts)
+                k = np.nonzero(np.sign(y_hit) * Pb[:, 1] >= cfg.baseline_extrap_y)[0]
+                if len(k) and 0.0 < Pb[k[0], 2] < 3.5 and abs(Pb[k[0], 0]) < 8:
+                    k = int(k[0])
+                    ev = {"type": "hit", "t": float(ts[k]), "xyz": Pb[k].tolist(), "seg_before": None,
+                          "seg_after": j, "inferred_from": "baseline",
+                          "extrapolated_s": float(t_first - ts[k]),
+                          "speed_after_kmh": float(np.linalg.norm(Vb[k]) * 3.6)}
+                    events.append(ev)
+                    S.start = ev
     events.sort(key=lambda e: e["t"])
 
     shots = build_shots(cam, t, segs, events)
@@ -459,10 +483,14 @@ def build_shots(cam, t, segs, events):
     starts = []
     for j, S in enumerate(segs):
         if S.start.get("type") == "first_seen" and not S.start.get("toss"):
+            p0, v0 = S.fit.state([S.start["t"]])
+            if p0[0][2] < 0.6 and v0[0][2] > 0 and abs(p0[0][1]) < 10:
+                continue        # first seen rising off the court: the rebound of a bounce, not a shot
             starts.append((j, S.start["t"], "first_seen"))
     for ev in events:
         if ev["type"] == "hit":
-            starts.append((ev["seg_after"], ev["t"], "hit_inferred" if ev.get("inferred_from_audio") else "hit"))
+            how = {"audio": "hit_inferred", "baseline": "hit_extrapolated"}.get(ev.get("inferred_from"), "hit")
+            starts.append((ev["seg_after"], ev["t"], how))
     starts.sort(key=lambda x: x[1])
     for k, (j0, th, how) in enumerate(starts):
         j_end = starts[k + 1][0] if k + 1 < len(starts) else len(segs)
@@ -472,13 +500,15 @@ def build_shots(cam, t, segs, events):
         sig = S0.fit.speed_sigma_at(th)
         if sig is not None:      # add a 2 % model floor (spin / drag model, calibration)
             sig = float(np.hypot(sig, 0.02 * np.linalg.norm(v)))
+            if how == "hit_extrapolated":   # contact point +-1.5 m along the path; dv/ds = -k v
+                sig = float(np.hypot(sig, 1.5 * K_DEFAULT * np.linalg.norm(v)))
         shot = {"t_start": float(th), "start": how, "hit_xyz": p.tolist(),
                 "speed_kmh": float(np.linalg.norm(v) * 3.6),
                 "speed_sigma_kmh": None if sig is None else float(sig * 3.6),
                 "hitter": "near" if p[1] < 0 else "far",
                 "direction": "outgoing" if v[1] > 0 else "incoming",
                 "bounces": [], "segments": list(range(j0, j_end))}
-        is_serve = how.startswith("hit") and p[2] > 2.0 and abs(p[1]) > 10.0
+        is_serve = how in ("hit", "hit_inferred") and p[2] > 2.0 and abs(p[1]) > 10.0
         shot["serve"] = bool(is_serve)
         serve_box = None
         if is_serve:
@@ -510,5 +540,9 @@ def build_shots(cam, t, segs, events):
                      "speed_before_kmh": ev["speed_before_kmh"], "speed_after_kmh": ev["speed_after_kmh"]}
                 shot["bounces"].append(b)
                 first = False
+        # a contact point outside the court surroundings or an absurd speed means the
+        # monocular fit went wrong (too few samples / wrong ball): keep it out of the summary
+        shot["plausible"] = bool(abs(p[0]) < 9 and abs(p[1]) < 18 and -0.2 < p[2] < 4
+                                 and 10 < shot["speed_kmh"] < 260)
         shots.append(shot)
     return shots

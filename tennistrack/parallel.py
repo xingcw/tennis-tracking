@@ -170,7 +170,9 @@ def analyze_runs(cam, t, uv, run_id, cfg=None, audio_onsets=None, candidates=Non
             ct, cu = candidates
             ci = np.nonzero((ct >= lo) & (ct <= hi))[0]
             cand = (ct[ci], [cu[i] for i in ci])
-        jobs.append((cam, t[m], uv[m], run_id[m], cfg, aud[(aud >= lo) & (aud <= hi)], cand,
+        # hit sounds up to max_hit_extrap_s before the ball is first seen (hitter hidden)
+        a_lo = t[m[0]] - (cfg.max_hit_extrap_s if cfg else 1.0) - 0.1
+        jobs.append((cam, t[m], uv[m], run_id[m], cfg, aud[(aud >= a_lo) & (aud <= hi)], cand,
                      cfg.min_points if cfg else 10))
         cores.append((-np.inf, np.inf))
     workers = workers or max(1, (os.cpu_count() or 2) - 2)

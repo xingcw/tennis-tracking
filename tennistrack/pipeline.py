@@ -158,9 +158,14 @@ def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = N
 
 def summary_text(res: dict) -> str:
     lines = []
-    for i, s in enumerate(res.get("shots", [])):
+    shots = [s for s in res.get("shots", []) if s.get("plausible", True)]
+    n_bad = len(res.get("shots", [])) - len(shots)
+    if n_bad:
+        lines.append(f"({n_bad} implausible shot fit(s) left out; see report.json)")
+    for i, s in enumerate(shots):
         sig = s.get("speed_sigma_kmh")
-        tag = "发球" if s.get("serve") else {"hit": "击球", "hit_inferred": "击球(按击球声回推)"}.get(s["start"], "首次看到")
+        tag = "发球" if s.get("serve") else {"hit": "击球", "hit_inferred": "击球(按击球声回推)",
+                                                  "hit_extrapolated": "击球(外推到底线)"}.get(s["start"], "首次看到")
         sp = f"{s['speed_kmh']:.0f} km/h" + (f" ±{sig:.0f}" if sig is not None else "")
         line = f"#{i + 1} t={s['t_start']:.3f}s {tag} {s['hitter']}方 {sp}"
         if "net_clearance_m" in s:
