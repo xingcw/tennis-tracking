@@ -51,6 +51,17 @@ class TrackerConfig:
     max_miss_tentative: int = 2
     max_miss_confirmed: int = 10
 
+    @classmethod
+    def for_fps(cls, fps: float, slack_px: float = 8.0, **kw) -> "TrackerConfig":
+        """Same 1-frame prediction slack (px) at any frame rate. The default jerk_q gives
+        ~3 px at 240 fps; at 30 fps the same q would allow ~550 px and tracks would jump
+        between balls."""
+        dt = 1.0 / fps
+        d = dict(jerk_q=slack_px ** 2 * 20 / dt ** 5,
+                 max_miss_confirmed=max(3, round(10 * fps / 240)))
+        d.update(kw)
+        return cls(**d)
+
 
 @dataclass
 class Track:
@@ -212,3 +223,40 @@ def select_ball_track(tracks: list[Track], min_detections=6, min_path_px=25.0):
                 claimed |= {int(h[0]) for h in pc}
     runs.sort(key=lambda r: r[0, 0])
     return runs
+
+
+def moving_ball_runs(tracks: list[Track], min_detections=6, min_speed_px_s=150.0,
+                     link_s=0.15, link_px=80.0):
+    """Multi-ball alternative to select_ball_track (several balls in play / rolling around).
+
+    Keeps every confirmed track whose median image speed is at least min_speed_px_s
+    (rolling / resting balls and slow distractors are dropped), then links a track to the
+    one that starts within link_s and link_px of where it ended (a track broken at a
+    bounce or a short occlusion). Returns runs like select_ball_track, but they may
+    overlap in time (different balls).
+    """
+    good = []
+    for tr in tracks:
+        det = tr.detected_points()
+        if len(det) < min_detections:
+            continue
+        pts = np.array([(h[1], h[2], h[3]) for h in det])
+        sp = np.linalg.norm(np.diff(pts[:, 1:], axis=0), axis=1) / np.maximum(np.diff(pts[:, 0]), 1e-6)
+        if np.median(sp) < min_speed_px_s:
+            continue
+        good.append([h for h in tr.hist])
+    good.sort(key=lambda h: h[0][1])
+    runs: list[list] = []
+    for h in good:
+        best = None
+        for r in runs:
+            last = r[-1]
+            gap = h[0][1] - last[1]
+            if 0 < gap <= link_s and np.hypot(h[0][2] - last[2], h[0][3] - last[3]) <= link_px:
+                if best is None or gap < best[0]:
+                    best = (gap, r)
+        if best is not None:
+            best[1].extend(h)
+        else:
+            runs.append(list(h))
+    return [np.array(r, float) for r in sorted(runs, key=lambda r: r[0][1])]

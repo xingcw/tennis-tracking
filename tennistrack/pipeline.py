@@ -15,7 +15,7 @@ from .audio import load_audio, onsets
 from .camera import Camera
 from .detection import Detection, Detector, MotionColorDetector
 from .timestamps import frame_times
-from .tracking import BallTracker, TrackerConfig, select_ball_track
+from .tracking import BallTracker, TrackerConfig, moving_ball_runs, select_ball_track
 
 
 def iter_frames(video_path, start_frame=0, max_frames=None):
@@ -55,7 +55,11 @@ def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = N
         time_scale: float = 1.0, use_audio: bool = True, start_frame=0, max_frames=None,
         analysis_cfg: AnalysisConfig | None = None, tracker_cfg: TrackerConfig | None = None,
         overlay: bool = True, reuse_detections: bool = False, workers: int | None = None,
-        log=print) -> dict:
+        multi_ball: bool | None = None, log=print) -> dict:
+    """multi_ball: track every moving ball separately (several balls in play, rolling balls)
+    instead of stitching one ball trajectory. None = on for clips below 100 fps.
+    Below 100 fps the tracker / analysis sample counts are rescaled to the frame rate
+    unless explicit configs are given."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     cam = Camera.load(camera) if isinstance(camera, (str, Path)) else camera
@@ -64,6 +68,14 @@ def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = N
     log("[1/5] timestamps")
     times, tinfo = frame_times(str(video_path), time_scale=time_scale)
     log(f"  {len(times)} frames, {tinfo}")
+
+    fps = float(tinfo.get("fps") or 1.0 / np.median(np.diff(times)))
+    if multi_ball is None:
+        multi_ball = fps < 100
+    if fps < 100:
+        tracker_cfg = tracker_cfg or TrackerConfig.for_fps(fps)
+        analysis_cfg = analysis_cfg or AnalysisConfig.for_fps(fps)
+        log(f"  {fps:.0f} fps: tracker / analysis settings rescaled; multi-ball {multi_ball}")
 
     log("[2/5] detection")
     cache = out_dir / "detections.json"
@@ -81,14 +93,14 @@ def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = N
     for fi in sorted(dets):
         tr.step(fi, float(times[fi]), dets[fi])
     tracks = tr.finish()
-    runs = select_ball_track(tracks)
+    runs = moving_ball_runs(tracks) if multi_ball else select_ball_track(tracks)
     log(f"  {len(tracks)} confirmed tracks -> {len(runs)} ball runs")
     rows = []
     for rid, r in enumerate(runs):
         for row in r:
             rows.append((*row, rid))
     rows = np.array(rows) if rows else np.zeros((0, 7))
-    if len(rows):
+    if len(rows) and not multi_ball:
         rows = rows[np.argsort(rows[:, 1], kind="stable")]
     det_rows = rows[rows[:, 4] > 0] if len(rows) else rows
     uv_und = cam.undistort_px(det_rows[:, 2:4]) if len(det_rows) else np.zeros((0, 2))
@@ -110,6 +122,10 @@ def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = N
     t_an = time.time()
     if len(det_rows) < 10:
         result = {"segments": [], "events": [], "shots": []}
+    elif multi_ball:
+        from .parallel import analyze_runs
+        result = analyze_runs(cam, det_rows[:, 1], uv_und, det_rows[:, 6].astype(int), analysis_cfg, aud,
+                              candidates=cand, workers=workers, log=log)
     elif workers == 1:
         result = analyze(cam, det_rows[:, 1], uv_und, det_rows[:, 6].astype(int), analysis_cfg, aud,
                          candidates=cand, log=log)

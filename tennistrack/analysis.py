@@ -28,6 +28,23 @@ class AnalysisConfig:
     max_hit_join_gap_s: float = 0.06
     toss_max_speed: float = 10.0
     max_bounce_extrap_s: float = 0.15
+    # sample counts below are for 240 fps; use AnalysisConfig.for_fps for other rates
+    seed_points: int = 14          # first fit of a new arc
+    block_points: int = 6          # arc growth step
+    extend_max_miss: int = 30      # frames without a candidate before an arc stops growing
+    extend_refit_every: int = 6
+    fill_min_len: int = 10         # chain length to start a new arc from raw candidates
+
+    @classmethod
+    def for_fps(cls, fps: float, **kw) -> "AnalysisConfig":
+        """Scale the per-sample counts to a frame rate (times stay the same)."""
+        s = fps / 240.0
+        d = dict(min_points=max(6, round(10 * s)), reliable_points=max(8, round(20 * s)),
+                 seed_points=max(6, round(14 * s)), block_points=max(2, round(6 * s)),
+                 extend_max_miss=max(4, round(30 * s)), extend_refit_every=max(3, round(6 * s)),
+                 fill_min_len=max(5, round(10 * s)))
+        d.update(kw)
+        return cls(**d)
 
 
 @dataclass
@@ -150,20 +167,22 @@ def analyze(cam: Camera, t: np.ndarray, uv: np.ndarray, run_id: np.ndarray | Non
     def fit_fn(tt, uu, init=None):
         return fit_segment(cam, tt, uu, fc0, init=init, t_ref=float(tt[0]))
 
-    arcs = [(a, b) for a, b in segment_by_arcs(cam, t, uv, fit_fn, break_px=cfg.break_px, log=log)
+    seg_kw = dict(seed=cfg.seed_points, block=cfg.block_points, break_px=cfg.break_px)
+    ext_kw = dict(max_miss=cfg.extend_max_miss, refit_every=cfg.extend_refit_every)
+    arcs = [(a, b) for a, b in segment_by_arcs(cam, t, uv, fit_fn, log=log, **seg_kw)
             if b - a >= cfg.min_points]
     if candidates is not None and arcs:
         # re-collect samples along each arc from all raw candidates, then rebuild arrays
         ext = extend_arcs(cam, [(t[a:b], uv[a:b], fit_fn(t[a:b], uv[a:b])) for a, b in arcs],
                           candidates[0], candidates[1], fit_fn, thr_px=cfg.break_px + 1,
-                          image_size=cam.image_size)
+                          image_size=cam.image_size, **ext_kw)
         n_before = sum(b - a for a, b in arcs)
-        ext = fill_gaps(cam, ext, candidates[0], candidates[1], fit_fn, log=log,
-                        thr_px=cfg.break_px + 1, image_size=cam.image_size)
+        ext = fill_gaps(cam, ext, candidates[0], candidates[1], fit_fn, log=log, min_len=cfg.fill_min_len,
+                        thr_px=cfg.break_px + 1, image_size=cam.image_size, **ext_kw)
         # an extended arc may now run a few frames past an event: re-split each arc
         resplit = []
         for et, eu, ef in ext:
-            for a, b in segment_by_arcs(cam, et, eu, fit_fn, break_px=cfg.break_px):
+            for a, b in segment_by_arcs(cam, et, eu, fit_fn, **seg_kw):
                 if b - a >= cfg.min_points:
                     resplit.append((et[a:b], eu[a:b], None))
         ext = _audio_splits(cam, resplit, aud, fit_fn, cfg, log) if len(aud) else resplit

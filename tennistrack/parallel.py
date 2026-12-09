@@ -47,7 +47,7 @@ def plan_windows(t, gap_s=1.5, max_core_s=10.0, overlap_s=2.0):
 def _job(args):
     cam, t, uv, rid, cfg, aud, cand, min_points = args
     logs = []
-    if len(t) < max(min_points, 10):
+    if len(t) < min_points:
         return {"segments": [], "events": [], "shots": [], "unreliable_segments": []}, logs
     try:
         res = analyze(cam, t, uv, rid, cfg, aud, candidates=cand, log=lambda *a: logs.append(" ".join(map(str, a))))
@@ -113,3 +113,71 @@ def analyze_parallel(cam, t, uv, run_id=None, cfg=None, audio_onsets=None, candi
     merged["events"].sort(key=lambda e: e["t"])
     merged["shots"].sort(key=lambda s: s["t_start"])
     return merged
+
+
+def _merge(pieces, log):
+    """pieces: list of ((core_lo, core_hi), (res, logs)) -> merged result dict."""
+    merged = {"segments": [], "events": [], "shots": [], "unreliable_segments": [], "failed_pieces": 0}
+    for (core_lo, core_hi), (res, logs) in pieces:
+        for line in logs:
+            log(line)
+        merged["failed_pieces"] += int(bool(res.get("failed")))
+
+        def inside(x):
+            return core_lo <= x < core_hi
+        remap = {}
+        for j, sg in enumerate(res["segments"]):
+            if inside(sg["t0"]):
+                remap[j] = len(merged["segments"])
+                merged["segments"].append(sg)
+        for ev in res["events"]:
+            if not inside(ev["t"]):
+                continue
+            ev = dict(ev)
+            for key in ("seg_before", "seg_after"):
+                if ev.get(key) is not None:
+                    ev[key] = remap.get(ev[key])
+            merged["events"].append(ev)
+        for sh in res["shots"]:
+            if not inside(sh["t_start"]):
+                continue
+            sh = dict(sh)
+            sh["segments"] = [remap[j] for j in sh["segments"] if j in remap]
+            merged["shots"].append(sh)
+        merged["unreliable_segments"] += [u for u in res.get("unreliable_segments", []) if inside(u[0])]
+    merged["events"].sort(key=lambda e: e["t"])
+    merged["shots"].sort(key=lambda s: s["t_start"])
+    return merged
+
+
+def analyze_runs(cam, t, uv, run_id, cfg=None, audio_onsets=None, candidates=None,
+                 workers: int | None = None, margin_s: float = 0.3, log=print) -> dict:
+    """Multi-ball mode: each run (one moving ball, see tracking.moving_ball_runs) is
+    analysed on its own; runs may overlap in time. Raw candidates are limited to the
+    run's time window, and an arc can only grow through candidates its own 3-D fit
+    predicts, so other balls are not picked up."""
+    t = np.asarray(t, float)
+    uv = np.asarray(uv, float)
+    run_id = np.asarray(run_id)
+    aud = np.asarray(audio_onsets if audio_onsets is not None else [], float)
+    jobs, cores = [], []
+    for rid in np.unique(run_id):
+        m = np.nonzero(run_id == rid)[0]
+        m = m[np.argsort(t[m], kind="stable")]
+        lo, hi = t[m[0]] - margin_s, t[m[-1]] + margin_s
+        cand = None
+        if candidates is not None:
+            ct, cu = candidates
+            ci = np.nonzero((ct >= lo) & (ct <= hi))[0]
+            cand = (ct[ci], [cu[i] for i in ci])
+        jobs.append((cam, t[m], uv[m], run_id[m], cfg, aud[(aud >= lo) & (aud <= hi)], cand,
+                     cfg.min_points if cfg else 10))
+        cores.append((-np.inf, np.inf))
+    workers = workers or max(1, (os.cpu_count() or 2) - 2)
+    log(f"  multi-ball: {len(jobs)} moving-ball runs on {min(workers, max(len(jobs), 1))} processes")
+    if workers == 1 or len(jobs) <= 1:
+        outs = [_job(j) for j in jobs]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            outs = list(ex.map(_job, jobs))
+    return _merge(list(zip(cores, outs)), log)
