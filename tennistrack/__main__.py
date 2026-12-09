@@ -46,6 +46,21 @@ def main(argv=None):
     p.add_argument("--reuse-detections", action="store_true")
     p.add_argument("--workers", type=int, help="processes for the 3-D analysis (1 = serial, one pass over the clip)")
 
+    p = sub.add_parser("broadcast", help="broadcast-style annotated video from a run's report.json")
+    p.add_argument("video")
+    p.add_argument("--camera", required=True)
+    p.add_argument("--report", required=True)
+    p.add_argument("--out", default="broadcast.mp4")
+    p.add_argument("--start-s", type=float, default=0.0)
+    p.add_argument("--duration-s", type=float)
+    p.add_argument("--side-names", default="Near,Far", help="names for the near (y<0) and far half players")
+
+    p = sub.add_parser("dashboard", help="HTML session report from a run's report.json")
+    p.add_argument("report")
+    p.add_argument("--out", default="dashboard.html")
+    p.add_argument("--side-names", default="Near,Far")
+    p.add_argument("--title", default="Tennis session")
+
     p = sub.add_parser("synth", help="render a synthetic test clip with ground truth")
     p.add_argument("--scenario", default="rally", help="rally | near_serve | far_serve_long_return | all")
     p.add_argument("--out", default="synth")
@@ -99,6 +114,13 @@ def main(argv=None):
         run(a.video, a.camera, a.out, time_scale=a.time_scale, use_audio=not a.no_audio,
             start_frame=a.start, max_frames=a.frames, overlay=not a.no_overlay,
             reuse_detections=a.reuse_detections, workers=a.workers)
+    elif a.cmd == "broadcast":
+        from .broadcast import render
+        render(a.video, a.camera, a.report, a.out, a.start_s, a.duration_s, tuple(a.side_names.split(",")))
+    elif a.cmd == "dashboard":
+        from .dashboard import build
+        build(a.report, a.out, tuple(a.side_names.split(",")), a.title)
+        print(a.out)
     elif a.cmd == "synth":
         from .synth import make_clip, scenarios
         names = list(scenarios()) if a.scenario == "all" else [a.scenario]
