@@ -126,6 +126,8 @@ def _pill(d, xy, text, font, fill, alpha=235, pad=(10, 5), anchor="mb"):
     w, h = r - l + 2 * pad[0], b - t + 2 * pad[1]
     if anchor == "mb":
         box = [x - w / 2, y - h, x + w / 2, y]
+    elif anchor == "mt":
+        box = [x - w / 2, y, x + w / 2, y + h]
     else:  # left-top
         box = [x, y, x + w, y + h]
     d.rounded_rectangle(box, radius=h / 2, fill=tuple(fill) + (alpha,))
@@ -159,9 +161,11 @@ def render(video, camera, report_path, out_path, start_s=0.0, duration_s=None, s
          "-preset", "veryfast", "-c:a", "aac", "-shortest", str(out_path)], stdin=subprocess.PIPE)
 
     inset = Inset(cam, W, H)
-    f_big, f_mid, f_small, f_tiny = _font(30, "Bold"), _font(22), _font(17, "Medium"), _font(14, "Medium")
-    max_speed = {"near": 0.0, "far": 0.0}
-    last_speed = {"near": None, "far": None}
+    f_big, f_mid, f_small, f_tiny = _font(30, "Bold"), _font(22), _font(17, "Medium"), _font(15, "Medium")
+    f_huge = _font(46, "Bold")
+    # which player stands on the left of the picture: compare where the two baselines project
+    ul = cam.project(np.array([[0, -HALF_LENGTH, 0.0], [0, HALF_LENGTH, 0.0]]))[:, 0]
+    side_x = {"near": "left" if ul[0] < ul[1] else "right", "far": "right" if ul[0] < ul[1] else "left"}
     for fi in range(f0, f1):
         ok, frame = cap.read()
         if not ok:
@@ -203,8 +207,6 @@ def render(video, camera, report_path, out_path, start_s=0.0, duration_s=None, s
             age = t - sh["t_start"]
             if 0 <= age < 1.4:
                 side = sh["hitter"]
-                last_speed[side] = sh["speed_kmh"]
-                max_speed[side] = max(max_speed[side], sh["speed_kmh"])
                 a = int(255 * min(1.0, 4 * age, 4 * (1.4 - age)))
                 # anchor above where the ball is now (or the hit point)
                 pos = None
@@ -238,23 +240,47 @@ def render(video, camera, report_path, out_path, start_s=0.0, duration_s=None, s
                         d.ellipse([x - r, y - r, x + r, y + r], fill=c + (255,),
                                   outline=INK + (255 if fresh else 160,), width=2 if fresh else 1)
 
-        # ---- rally / speed panel ---------------------------------------------------
+        # ---- rally counter (top centre) ------------------------------------------
         ri = next((i for i, r in enumerate(rallies) if r[0]["t_start"] - 0.5 <= t <= r[-1]["t_start"] + 3.0), None)
-        px, py = 24, H - 128
-        d.rounded_rectangle([px, py, px + 330, py + 104], radius=12, fill=PANEL + (185,))
-        head = f"RALLY {ri + 1}" if ri is not None else "BETWEEN RALLIES"
         if ri is not None:
             n_shots = sum(1 for s in rallies[ri] if s["t_start"] <= t)
-            head += f"  ·  SHOT {n_shots}"
-        d.text((px + 16, py + 12), head, font=f_small, fill=INK + (235,))
-        for k, side in enumerate(("near", "far")):
-            yy = py + 42 + 28 * k
-            d.ellipse([px + 16, yy + 4, px + 28, yy + 16], fill=PLAYER_RGB[side] + (255,))
-            d.text((px + 38, yy), names[side], font=f_small, fill=INK + (235,))
-            ls = "–" if last_speed[side] is None else f"{last_speed[side]:.0f}"
-            d.text((px + 190, yy), f"{ls} km/h", font=f_small, fill=INK + (235,), anchor="ra")
-            mx = "–" if not max_speed[side] else f"{max_speed[side]:.0f}"
-            d.text((px + 314, yy), f"max {mx}", font=f_small, fill=INK + (170,), anchor="ra")
+            _pill(d, (W / 2, 20), f"RALLY {ri + 1}   ·   SHOT {n_shots}", f_small, PANEL, alpha=200,
+                  pad=(16, 8), anchor="mt")
+
+        # ---- one stats card per player, on that player's side of the picture -------
+        for side in ("near", "far"):
+            done = [s for s in shots if s["hitter"] == side and s["t_start"] <= t]
+            sp = [s["speed_kmh"] for s in done if s["start"] != "first_seen"]
+            bz = [b for s in done for b in s["bounces"] if b["t"] <= t]
+            n_in = sum(b["call"] == "IN" for b in bz)
+            last = next((s for s in reversed(done) if s["start"] != "first_seen"), None)
+            active = last is not None and t - last["t_start"] < 1.4
+            cw, ch = 300, 132
+            cx = 24 if side_x[side] == "left" else W - cw - 24
+            cy = H - ch - 24
+            col = PLAYER_RGB[side]
+            d.rounded_rectangle([cx, cy, cx + cw, cy + ch], radius=14, fill=PANEL + (215 if active else 175,))
+            d.rounded_rectangle([cx, cy, cx + cw, cy + 6], radius=3, fill=col + (255,))
+            if active:
+                d.rounded_rectangle([cx, cy, cx + cw, cy + ch], radius=14, outline=col + (255,), width=3)
+            d.text((cx + 18, cy + 18), names[side].upper(), font=f_small, fill=INK + (230,))
+            d.text((cx + cw - 18, cy + 18), f"{len(done)} shot{'' if len(done) == 1 else 's'}", font=f_tiny, fill=INK + (170,), anchor="ra")
+            big = "–" if last is None else f"{last['speed_kmh']:.0f}"
+            d.text((cx + 18, cy + 44), big, font=f_huge, fill=INK + (255,))
+            bw = d.textlength(big, font=f_huge)
+            d.text((cx + 26 + bw, cy + 68), "km/h", font=f_small, fill=INK + (190,))
+            # speed bar, 0-140 km/h, with a tick at this player's best so far
+            bx0, bx1, by = cx + 160, cx + cw - 18, cy + 76
+            d.rounded_rectangle([bx0, by, bx1, by + 8], radius=4, fill=(255, 255, 255, 50))
+            if last is not None:
+                f = min(1.0, last["speed_kmh"] / 140)
+                d.rounded_rectangle([bx0, by, bx0 + max(8, f * (bx1 - bx0)), by + 8], radius=4, fill=col + (255,))
+            if sp:
+                mxx = bx0 + min(1.0, max(sp) / 140) * (bx1 - bx0)
+                d.line([mxx, by - 5, mxx, by + 13], fill=INK + (230,), width=2)
+            stats = (f"avg {np.mean(sp):.0f}   ·   max {max(sp):.0f} km/h" if sp else "avg –   ·   max –")
+            stats += f"   ·   in {100 * n_in / len(bz):.0f}%" if bz else ""
+            d.text((cx + 18, cy + ch - 30), stats, font=f_tiny, fill=INK + (200,))
 
         # composite
         o = np.asarray(ov, dtype=np.float32)
