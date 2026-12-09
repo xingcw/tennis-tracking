@@ -543,6 +543,7 @@ def build_shots(cam, t, segs, events):
         # a contact point outside the court surroundings or an absurd speed means the
         # monocular fit went wrong (too few samples / wrong ball): keep it out of the summary
         shot["plausible"] = bool(abs(p[0]) < 9 and abs(p[1]) < 18 and -0.2 < p[2] < 4
-                                 and 10 < shot["speed_kmh"] < 260)
+                                 and 10 < shot["speed_kmh"] < 260
+                                 and (sig is None or sig * 3.6 < 0.4 * shot["speed_kmh"]))
         shots.append(shot)
     return shots
