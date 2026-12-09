@@ -38,6 +38,18 @@ cat out/summary.txt
 
 只要三脚架不动，`camera.json` 可以一直复用。调参数时加 `--reuse-detections` 跳过最慢的检测步骤。
 
+### 更好看的输出
+
+```bash
+# 可选：用 WASB 预训练模型（GPU）检测球，替换 out/detections.json 后加 --reuse-detections 重跑
+python tools/wasb_detect.py match.mov out/
+# 转播风格视频：彗尾轨迹、出手速度、落点 IN/OUT、小地图、回合面板（保留原声）
+python -m tennistrack broadcast match.mov --camera camera.json --report out/report.json \
+    --out out/broadcast.mp4 --start-s 15 --duration-s 30 --side-names Left,Right
+# 训练报告（单个 HTML，浅色/深色）：落点图、速度、回合长度、深度、明细表
+python -m tennistrack dashboard out/report.json --out out/dashboard.html --side-names Left,Right
+```
+
 ### 拍摄要点
 
 - **用原始慢动作文件**（隔空投送选"所有照片数据"/Image Capture 导出原片）。如果导出的是已经放慢的 30fps 版本，加 `--time-scale 0.125`。报告里每段的 `g_free_fit` 是把重力当自由参数拟合出来的值，时间尺度错了会差几十倍，一眼能看出来。
