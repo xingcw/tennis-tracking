@@ -32,6 +32,7 @@ class AnalysisConfig:
     baseline_extrap_y: float = 11.885   # no hit sound: extrapolate an unseen hit back to here
     max_hit_extrap_s: float = 0.8      # hit sound search window before the first sighting
     max_baseline_extrap_s: float = 1.3  # geometric fallback (ball unseen over half the court)
+    max_speed_kmh: float = 150.0        # faster shots are fitting errors for club players (pros: ~200+)
     # sample counts below are for 240 fps; use AnalysisConfig.for_fps for other rates
     seed_points: int = 14          # first fit of a new arc
     block_points: int = 6          # arc growth step
@@ -455,7 +456,7 @@ def analyze(cam: Camera, t: np.ndarray, uv: np.ndarray, run_id: np.ndarray | Non
                     S.start = ev
     events.sort(key=lambda e: e["t"])
 
-    shots = build_shots(cam, t, segs, events)
+    shots = build_shots(cam, t, segs, events, cfg.max_speed_kmh)
     return {"segments": [_seg_summary(S, t) for S in segs], "events": events, "shots": shots,
             "unreliable_segments": [(float(t[S.i0]), float(t[S.i1 - 1])) for S in dropped]}
 
@@ -477,7 +478,7 @@ def _seg_summary(S: Segment, t):
     return d
 
 
-def build_shots(cam, t, segs, events):
+def build_shots(cam, t, segs, events, max_speed_kmh=150.0):
     """A shot starts at a hit (or at the first seen sample) and runs to the next hit."""
     shots = []
     starts = []
@@ -543,7 +544,7 @@ def build_shots(cam, t, segs, events):
         # a contact point outside the court surroundings or an absurd speed means the
         # monocular fit went wrong (too few samples / wrong ball): keep it out of the summary
         shot["plausible"] = bool(abs(p[0]) < 9 and abs(p[1]) < 18 and -0.2 < p[2] < 4
-                                 and 10 < shot["speed_kmh"] < 260
+                                 and 10 < shot["speed_kmh"] < max_speed_kmh
                                  and (sig is None or sig * 3.6 < 0.4 * shot["speed_kmh"]))
         shots.append(shot)
     return shots
