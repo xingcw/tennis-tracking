@@ -54,7 +54,8 @@ def detect_video(video_path, times, detector: Detector, start_frame=0, max_frame
 def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = None,
         time_scale: float = 1.0, use_audio: bool = True, start_frame=0, max_frames=None,
         analysis_cfg: AnalysisConfig | None = None, tracker_cfg: TrackerConfig | None = None,
-        overlay: bool = True, reuse_detections: bool = False, log=print) -> dict:
+        overlay: bool = True, reuse_detections: bool = False, workers: int | None = None,
+        log=print) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     cam = Camera.load(camera) if isinstance(camera, (str, Path)) else camera
@@ -106,9 +107,17 @@ def run(video_path, camera: Camera | str, out_dir, detector: Detector | None = N
     cand = (np.array([times[i] for i in cand_frames]),
             [cam.undistort_px(np.array([[d.u, d.v] for d in dets[i]])) if dets[i] else np.zeros((0, 2))
              for i in cand_frames])
-    result = analyze(cam, det_rows[:, 1], uv_und, det_rows[:, 6].astype(int) if len(det_rows) else None,
-                     analysis_cfg, aud, candidates=cand, log=log) if len(det_rows) >= 10 \
-        else {"segments": [], "events": [], "shots": []}
+    t_an = time.time()
+    if len(det_rows) < 10:
+        result = {"segments": [], "events": [], "shots": []}
+    elif workers == 1:
+        result = analyze(cam, det_rows[:, 1], uv_und, det_rows[:, 6].astype(int), analysis_cfg, aud,
+                         candidates=cand, log=log)
+    else:
+        from .parallel import analyze_parallel
+        result = analyze_parallel(cam, det_rows[:, 1], uv_und, det_rows[:, 6].astype(int), analysis_cfg, aud,
+                                  candidates=cand, workers=workers, log=log)
+    log(f"  3-D analysis {time.time() - t_an:.1f}s")
     result["video"] = str(video_path)
     result["timestamps"] = tinfo
     result["n_frames"] = int(len(times))

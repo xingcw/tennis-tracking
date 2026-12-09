@@ -145,8 +145,12 @@ def fit_segment(cam: Camera, t, uv, cfg: FitConfig | None = None, t_ref=None, pr
         return base
     cands = [_fit(cam, t, uv, cfg, t_ref, priors, (base.p, base.v))]
     if priors:
-        p1, v1 = linear_init(cam, t, uv, t_ref, k=cfg.k, priors=priors)
-        cands.append(_fit(cam, t, uv, cfg, t_ref, priors, (p1, v1)))
+        try:
+            p1, v1 = linear_init(cam, t, uv, t_ref, k=cfg.k, priors=priors)
+            if np.all(np.isfinite(p1)) and np.all(np.isfinite(v1)):
+                cands.append(_fit(cam, t, uv, cfg, t_ref, priors, (p1, v1)))
+        except np.linalg.LinAlgError:   # degenerate prior (e.g. from a diverged neighbour fit)
+            pass
     best = min(cands, key=lambda r: r.extra["cost"])
     best.extra["drag_only"] = {"p": base.p.tolist(), "v": base.v.tolist(), "rms_px": base.rms_px}
     return best

@@ -6,3 +6,5 @@ out*/
 data/
 real/
 synth_suite.log
+third_party/
+out_*/

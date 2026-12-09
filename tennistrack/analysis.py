@@ -214,6 +214,9 @@ def analyze(cam: Camera, t: np.ndarray, uv: np.ndarray, run_id: np.ndarray | Non
         P, _ = S.fit.state(t[a:b])
         r = np.linalg.norm(cam.project(P) - uv[a:b], axis=1)
         keep = r <= max(cfg.break_px, 5 * sg)
+        if keep.sum() < cfg.min_points:      # the fit explains almost nothing: not a ball arc
+            S.reliable = False
+            continue
         if keep.sum() < len(keep):
             S.idx = np.arange(a, b)[keep]
             S.fit = fit_fn(t[S.idx], uv[S.idx], init=(S.fit.p, S.fit.v))

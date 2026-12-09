@@ -44,6 +44,7 @@ def main(argv=None):
     p.add_argument("--frames", type=int)
     p.add_argument("--no-overlay", action="store_true")
     p.add_argument("--reuse-detections", action="store_true")
+    p.add_argument("--workers", type=int, help="processes for the 3-D analysis (1 = serial, one pass over the clip)")
 
     p = sub.add_parser("synth", help="render a synthetic test clip with ground truth")
     p.add_argument("--scenario", default="rally", help="rally | near_serve | far_serve_long_return | all")
@@ -97,7 +98,7 @@ def main(argv=None):
         from .pipeline import run
         run(a.video, a.camera, a.out, time_scale=a.time_scale, use_audio=not a.no_audio,
             start_frame=a.start, max_frames=a.frames, overlay=not a.no_overlay,
-            reuse_detections=a.reuse_detections)
+            reuse_detections=a.reuse_detections, workers=a.workers)
     elif a.cmd == "synth":
         from .synth import make_clip, scenarios
         names = list(scenarios()) if a.scenario == "all" else [a.scenario]
