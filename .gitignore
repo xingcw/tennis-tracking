@@ -8,3 +8,4 @@ real/
 synth_suite.log
 third_party/
 out_*/
+share/

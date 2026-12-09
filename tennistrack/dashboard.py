@@ -24,7 +24,7 @@ def _rallies(shots, gap_s=3.5):
     return out
 
 
-def build(report_path, out_path, side_names=("Near", "Far"), title="Tennis session"):
+def build(report_path, out_path, side_names=("Near", "Far"), title="Tennis session", video=None, poster=None):
     rep = json.loads(Path(report_path).read_text())
     shots = [s for s in rep["shots"] if s.get("plausible", True)]
     rallies = _rallies(shots)
@@ -46,7 +46,14 @@ def build(report_path, out_path, side_names=("Near", "Far"), title="Tennis sessi
         "rallies": [len(r) for r in rallies], "shots": rows,
         "court": {"L": HALF_LENGTH, "D": DOUBLES_HALF_WIDTH, "S": SINGLES_HALF_WIDTH, "SL": SERVICE_LINE},
     }
-    html = TEMPLATE.replace("/*DATA*/null", json.dumps(data)).replace("{{TITLE}}", title)
+    hero = ""
+    if video:
+        hero = (f'<div class="card hero"><video id="vid" src="{video}"'
+                + (f' poster="{poster}"' if poster else "")
+                + ' controls playsinline preload="metadata"></video>'
+                '<div class="note" style="margin:10px 0 0">Click any dot or table row below to jump the video to that shot.</div></div>')
+    html = (TEMPLATE.replace("/*DATA*/null", json.dumps(data)).replace("{{TITLE}}", title)
+            .replace("<!--HERO-->", hero))
     Path(out_path).write_text(html, encoding="utf-8")
     return out_path
 
@@ -54,6 +61,7 @@ def build(report_path, out_path, side_names=("Near", "Far"), title="Tennis sessi
 TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{TITLE}}</title>
+<meta name="claude:search" content="A tennis session report built from one phone video: an annotated match video with ball trails, shot speeds and in/out calls, followed by charts of where each shot landed, shot speed over time, rally lengths and bounce depth for two players, plus a table of every shot. Similar to the session summaries of tennis tracking apps.">
 <style>
 .viz-root{color-scheme:light;--page:#f9f9f9;--surface-1:#ffffff;--text-primary:#191919;--text-secondary:#666666;
  --grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.10);--near:#257de0;--far:#f47230;
@@ -97,9 +105,13 @@ td{border-bottom:1px solid var(--grid);padding:6px 8px}
 td.num,th.num{text-align:right}
 .status{display:inline-flex;align-items:center;gap:4px}
 details summary{cursor:pointer;font-weight:600;font-size:15px}
+.hero{margin-bottom:16px;padding:10px}.hero video{width:100%;display:block;border-radius:8px;background:#000;max-height:72vh}
+.foot{font-size:12px;color:var(--text-secondary);margin-top:18px;max-width:900px;line-height:1.6}
+#tbl tr[data-i]{cursor:pointer}#tbl tr[data-i]:hover td{background:var(--grid)}
 </style></head>
 <body><div class="viz-root">
 <h1 id="title"></h1><div class="sub" id="sub"></div>
+<!--HERO-->
 <div class="filters" id="filters"></div>
 <div class="tiles" id="tiles"></div>
 <div class="grid2">
@@ -115,6 +127,7 @@ details summary{cursor:pointer;font-weight:600;font-size:15px}
  <div class="card"><h2>Depth</h2><div class="note">Where first bounces land, measured from the net, by player.</div><svg id="depth" role="img" aria-label="Bounce depth"></svg></div>
 </div>
 <div class="card"><details><summary>All shots (table)</summary><div style="overflow:auto;margin-top:10px"><table id="tbl"></table></div></details></div>
+<div class="foot">How this was made: one phone on a tripod, no sensors. The ball is found in every frame by a neural network, its flight is fitted in 3-D with gravity, air drag and spin, and speeds are given at the racket (from the hit sound when it is heard, otherwise extrapolated to the baseline). Expect a few km/h of error, more on the half of the court far from the camera. Shots the fit could not explain are left out.</div>
 <div id="tip"></div>
 </div>
 <script>
@@ -133,6 +146,7 @@ function shotTip(s){return `<b>${D.names[s.side]}</b> · rally ${s.rally}, shot 
  `${s.speed.toFixed(0)} km/h ±${s.sigma.toFixed(0)} (${HOW[s.how]})`+(s.net!=null?`<br>net clearance ${(s.net*100).toFixed(0)} cm`:"")+
  (s.call?`<br>bounce ${s.call} · ${(Math.abs(s.margin)*100).toFixed(0)} cm ${s.call=="IN"?"inside":"outside"} the line`:"")}
 function legend(id,extra){const l=$(id);l.innerHTML="";for(const k of ["near","far"])l.insertAdjacentHTML("beforeend",`<span><i class="dot" style="background:var(--${k})"></i>${D.names[k]}</span>`);if(extra)l.insertAdjacentHTML("beforeend",extra)}
+function seek(s){const v=$("vid");if(!v)return;v.currentTime=Math.max(0,s.t-1.2);const p=v.play();if(p)p.catch(()=>{});v.scrollIntoView({behavior:"smooth",block:"center"})}
 const sel=()=>D.shots.filter(s=>side=="all"||s.side==side);
 const med=a=>{if(!a.length)return null;const b=[...a].sort((x,y)=>x-y),m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2};
 
@@ -161,7 +175,7 @@ function court(){const svg=$("court");svg.innerHTML="";const C=D.court,pad=1.6;
   const g=el("g",{},svg);el("circle",{cx,cy,r:16,fill:"transparent"},g);
   if(s.call=="IN")el("circle",{cx,cy,r:7,fill:c,stroke:css("--court"),"stroke-width":2},g);
   else el("circle",{cx,cy,r:6,fill:"none",stroke:c,"stroke-width":3},g);
-  g.addEventListener("mousemove",e=>showTip(e,shotTip(s)));g.addEventListener("mouseleave",hideTip)}
+  g.addEventListener("mousemove",e=>showTip(e,shotTip(s)));g.addEventListener("mouseleave",hideTip);g.style.cursor="pointer";g.addEventListener("click",()=>seek(s))}
  legend("lg1",`<span><svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="2"/></svg>out</span>`)}
 
 function axes(svg,W,H,m,x0,x1,y0,y1,xt,yt,xf,yf){const X=v=>m.l+(v-x0)/(x1-x0)*(W-m.l-m.r),Y=v=>H-m.b-(v-y0)/(y1-y0)*(H-m.t-m.b);
@@ -178,7 +192,7 @@ function speed(){const svg=$("speed");svg.innerHTML="";const W=560,H=300,m={l:44
  for(const s of S){const c=css("--"+s.side),g=el("g",{},svg);el("circle",{cx:X(s.t),cy:Y(s.speed),r:12,fill:"transparent"},g);
   if(s.how=="hit_extrapolated")el("circle",{cx:X(s.t),cy:Y(s.speed),r:4.5,fill:css("--surface-1"),stroke:c,"stroke-width":2.5},g);
   else el("circle",{cx:X(s.t),cy:Y(s.speed),r:5,fill:c,stroke:css("--surface-1"),"stroke-width":2},g);
-  g.addEventListener("mousemove",e=>showTip(e,shotTip(s)));g.addEventListener("mouseleave",hideTip)}
+  g.addEventListener("mousemove",e=>showTip(e,shotTip(s)));g.addEventListener("mouseleave",hideTip);g.style.cursor="pointer";g.addEventListener("click",()=>seek(s))}
  legend("lg2")}
 
 function rally(){const svg=$("rally");svg.innerHTML="";const W=560,H=220,m={l:36,r:10,t:10,b:28};svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.style.width="100%";
@@ -199,12 +213,13 @@ function depth(){const svg=$("depth");svg.innerHTML="";const W=560,H=220,m={l:90
    el("circle",{cx:X(Math.min(d,L+1.4)),cy:yc+jit,r:10,fill:"transparent"},g);
    if(s.call=="IN")el("circle",{cx:X(Math.min(d,L+1.4)),cy:yc+jit,r:5,fill:c,stroke:css("--surface-1"),"stroke-width":2},g);
    else el("circle",{cx:X(Math.min(d,L+1.4)),cy:yc+jit,r:4.5,fill:"none",stroke:c,"stroke-width":2.5},g);
-   g.addEventListener("mousemove",e=>showTip(e,shotTip(s)));g.addEventListener("mouseleave",hideTip)})})}
+   g.addEventListener("mousemove",e=>showTip(e,shotTip(s)));g.addEventListener("mouseleave",hideTip);g.style.cursor="pointer";g.addEventListener("click",()=>seek(s))})})}
 
 function table(){const t=$("tbl");t.innerHTML=`<tr><th>Time</th><th class="num">Rally</th><th>Player</th><th class="num">Speed (km/h)</th><th>Contact</th><th class="num">Net clearance</th><th>Bounce</th><th class="num">Margin</th></tr>`;
- for(const s of sel())t.insertAdjacentHTML("beforeend",`<tr><td>${fmtT(s.t)}</td><td class="num">${s.rally}.${s.n}</td><td><span class="status"><i class="dot" style="background:var(--${s.side})"></i>${D.names[s.side]}</span></td>`+
+ const L=sel();L.forEach((s,i)=>t.insertAdjacentHTML("beforeend",`<tr data-i="${i}"><td>${fmtT(s.t)}</td><td class="num">${s.rally}.${s.n}</td><td><span class="status"><i class="dot" style="background:var(--${s.side})"></i>${D.names[s.side]}</span></td>`+
   `<td class="num">${s.speed.toFixed(0)} ±${s.sigma.toFixed(0)}</td><td>${HOW[s.how]}</td><td class="num">${s.net==null?"–":(s.net*100).toFixed(0)+" cm"}</td>`+
-  `<td>${s.call?`<span class="status"><span style="color:var(--${s.call=="IN"?"good":"critical"})">${s.call=="IN"?"✓":"✕"}</span>${s.call}</span>`:"–"}</td><td class="num">${s.margin==null?"–":(Math.abs(s.margin)*100).toFixed(0)+" cm"}</td></tr>`)}
+  `<td>${s.call?`<span class="status"><span style="color:var(--${s.call=="IN"?"good":"critical"})">${s.call=="IN"?"✓":"✕"}</span>${s.call}</span>`:"–"}</td><td class="num">${s.margin==null?"–":(Math.abs(s.margin)*100).toFixed(0)+" cm"}</td></tr>`));
+ t.onclick=e=>{const r=e.target.closest("tr[data-i]");if(r)seek(L[+r.dataset.i])}}
 
 function render(){filters();tiles();court();speed();rally();depth();table()}
 $("title").textContent=D.title;

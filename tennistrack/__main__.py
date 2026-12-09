@@ -60,6 +60,8 @@ def main(argv=None):
     p.add_argument("--out", default="dashboard.html")
     p.add_argument("--side-names", default="Near,Far")
     p.add_argument("--title", default="Tennis session")
+    p.add_argument("--video", help="relative URL of a broadcast video to embed (clicks on shots seek it)")
+    p.add_argument("--poster")
 
     p = sub.add_parser("synth", help="render a synthetic test clip with ground truth")
     p.add_argument("--scenario", default="rally", help="rally | near_serve | far_serve_long_return | all")
@@ -119,7 +121,7 @@ def main(argv=None):
         render(a.video, a.camera, a.report, a.out, a.start_s, a.duration_s, tuple(a.side_names.split(",")))
     elif a.cmd == "dashboard":
         from .dashboard import build
-        build(a.report, a.out, tuple(a.side_names.split(",")), a.title)
+        build(a.report, a.out, tuple(a.side_names.split(",")), a.title, a.video, a.poster)
         print(a.out)
     elif a.cmd == "synth":
         from .synth import make_clip, scenarios
