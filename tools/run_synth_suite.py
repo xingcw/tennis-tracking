@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run from anywhere without installing
+
 from tennistrack.calibration import solve_court_pose
 from tennistrack.camera import Camera
 from tennistrack.court import KEYPOINTS
@@ -36,6 +38,7 @@ def simulated_clicks(cam: Camera, noise_px=1.0, seed=0):
 
 def main(root, names):
     root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
     summary = {}
     for name in names:
         video = root / f"{name}.mp4"
